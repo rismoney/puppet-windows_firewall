@@ -31,4 +31,35 @@ describe provider_class do
       expect(provider_class.instances.first.log_file_name).to eq 'C:\logs\fw.log'
     end
   end
+
+  describe 'writing a profile' do
+    let(:resource) do
+      provider_resource.new(name: 'domain', ensure: :present, provider: :powershell, log_file_name: "C:\\it's\\fw.log",
+                            log_max_size_kilobytes: 4096, disabled_interface_aliases: 'eth0,wi-fi 2')
+    end
+    let(:provider) { resource.provider }
+
+    before { allow(PuppetX::WindowsFirewall::Powershell).to receive(:run) }
+
+    it 'creates with every declared property, quoted, in one call' do
+      provider.create
+      provider.flush
+      expect(PuppetX::WindowsFirewall::Powershell).to have_received(:run).once.with(
+        "Set-NetFirewallProfile -Profile 'domain' -Enabled True -LogFileName 'c:\\it''s\\fw.log' " \
+        "-LogMaxSizeKilobytes '4096' -DisabledInterfaceAliases 'eth0','wi-fi 2'",
+      )
+    end
+
+    it 'updates only the changed properties' do
+      provider.log_allowed = 'True'
+      provider.flush
+      expect(PuppetX::WindowsFirewall::Powershell).to have_received(:run).once.with("Set-NetFirewallProfile -Profile 'domain' -Enabled True -LogAllowed 'True'")
+    end
+
+    it 'disables the profile when absent' do
+      provider.destroy
+      provider.flush
+      expect(PuppetX::WindowsFirewall::Powershell).to have_received(:run).once.with("Set-NetFirewallProfile -Profile 'domain' -Enabled False")
+    end
+  end
 end

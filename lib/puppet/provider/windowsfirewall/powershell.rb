@@ -6,20 +6,6 @@ Puppet::Type.type(:windowsfirewall).provide(:powershell) do
   confine operatingsystem: :windows
   confine feature: :pwshlib
 
-  commands powershell: if File.exist?("#{ENV.fetch('SYSTEMROOT', nil)}\\sysnative\\WindowsPowershell\\v1.0\\powershell.exe")
-                         "#{ENV.fetch('SYSTEMROOT', nil)}\\sysnative\\WindowsPowershell\\v1.0\\powershell.exe"
-                       elsif File.exist?("#{ENV.fetch('SYSTEMROOT', nil)}\\system32\\WindowsPowershell\\v1.0\\powershell.exe")
-                         "#{ENV.fetch('SYSTEMROOT', nil)}\\system32\\WindowsPowershell\\v1.0\\powershell.exe"
-                       elsif File.exist?('/usr/bin/powershell')
-                         '/usr/bin/powershell'
-                       elsif File.exist?('/usr/local/bin/powershell')
-                         '/usr/local/bin/powershell'
-                       elsif !Puppet::Util::Platform.windows?
-                         'powershell'
-                       else
-                         'powershell.exe'
-                       end
-
   desc <<-EOT
     Manages the three Windows Firewall zones ('domain', 'public', and 'private')
     with Powershell. See the following declaration with a sample of some of
@@ -110,60 +96,33 @@ Puppet::Type.type(:windowsfirewall).provide(:powershell) do
     @property_hash[:ensure] == :present
   end
 
-  def build_arguments_for_powershell(from_which_method)
-    args = []
-    case from_which_method
-    when 'create'
-      value = resource
-    when 'flush'
-      value = @property_flush
-      args_skip = true if value.empty?
-    else
-      Puppet.fail 'Windowsfirewall resource (powershell provider) is unable to build necessary arguments for Powershell.'
-    end
-
-    # In the event that the resource is absent and Puppet calls the create
-    # method, there's still going to be a flush call at the end of the run.
-    # The 'args_skip' variable is there to catch this case as well as any case
-    # where @property_flush ends up being empty when flush is called. Without
-    # this conditional, a second redundant Powershell call is invoked with the
-    # first line of arguments since there's no conditional around it
-    unless args_skip
-      args << 'Set-NetFirewallProfile' << '-Profile' << "\"#{resource[:name]}\"" << '-Enabled' << 'True'
-      args << "-#{method_map['default_inbound_action']}" << "\"#{value[:default_inbound_action]}\"" if value[:default_inbound_action]
-      args << "-#{method_map['default_outbound_action']}" << "\"#{value[:default_outbound_action]}\"" if value[:default_outbound_action]
-      args << "-#{method_map['allow_inbound_rules']}" << "\"#{value[:allow_inbound_rules]}\"" if value[:allow_inbound_rules]
-      args << "-#{method_map['allow_local_firewall_rules']}" << "\"#{value[:allow_local_firewall_rules]}\"" if value[:allow_local_firewall_rules]
-      args << "-#{method_map['allow_local_ipsec_rules']}" << "\"#{value[:allow_local_ipsec_rules]}\"" if value[:allow_local_ipsec_rules]
-      args << "-#{method_map['allow_user_apps']}" << "\"#{value[:allow_user_apps]}\"" if value[:allow_user_apps]
-      args << "-#{method_map['allow_user_ports']}" << "\"#{value[:allow_user_ports]}\"" if value[:allow_user_ports]
-      args << "-#{method_map['allow_unicast_response_to_multicast']}" << "\"#{value[:allow_unicast_response_to_multicast]}\"" if value[:allow_unicast_response_to_multicast]
-      args << "-#{method_map['notify_on_listen']}" << "\"#{value[:notify_on_listen]}\"" if value[:notify_on_listen]
-      args << "-#{method_map['enable_stealth_mode_for_ipsec']}" << "\"#{value[:enable_stealth_mode_for_ipsec]}\"" if value[:enable_stealth_mode_for_ipsec]
-      args << "-#{method_map['log_file_name']}" << "\"#{value[:log_file_name]}\"" if value[:log_file_name]
-      args << "-#{method_map['log_max_size_kilobytes']}" << "\"#{value[:log_max_size_kilobytes]}\"" if value[:log_max_size_kilobytes]
-      args << "-#{method_map['log_allowed']}" << "\"#{value[:log_allowed]}\"" if value[:log_allowed]
-      args << "-#{method_map['log_blocked']}" << "\"#{value[:log_blocked]}\"" if value[:log_blocked]
-      args << "-#{method_map['log_ignored']}" << "\"#{value[:log_ignored]}\"" if value[:log_ignored]
-      args << "-#{method_map['disabled_interface_aliases']}" << "\"#{value[:disabled_interface_aliases]}\"" if value[:disabled_interface_aliases]
-      Puppet.debug "Arguments built for windowsfirewall powershell provider returns: #{args}"
-    end
-    args
-  end
-
   def create
-    args = build_arguments_for_powershell('create')
-    powershell(args) unless args.empty?
+    set_profile('True', resource)
   end
 
   def destroy
-    args = []
-    args << 'Set-NetFirewallProfile' << '-Profile' << "\"#{resource[:name]}\"" << '-Enabled' << 'False'
-    powershell(args)
+    set_profile('False')
   end
 
+  # create and destroy leave @property_flush empty, so they are not repeated here.
   def flush
-    args = build_arguments_for_powershell('flush')
-    powershell(args) unless args.empty?
+    set_profile('True', @property_flush) unless @property_flush.empty?
+  end
+
+  def set_profile(enabled, values = {})
+    command = "Set-NetFirewallProfile -Profile #{quote(resource[:name])} -Enabled #{enabled}"
+    method_map.except('ensure').each do |property, name|
+      value = values[property.to_sym]
+      next unless value
+
+      # The only list property; PowerShell needs its items quoted separately.
+      items = (property == 'disabled_interface_aliases') ? value.split(',') : [value]
+      command += " -#{name} #{items.map { |item| quote(item) }.join(',')}"
+    end
+    PuppetX::WindowsFirewall::Powershell.run(command)
+  end
+
+  def quote(value)
+    "'#{value.to_s.strip.gsub("'", "''")}'"
   end
 end
