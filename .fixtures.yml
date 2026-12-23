@@ -2,5 +2,6 @@
 fixtures:
   repositories:
     powershell: https://github.com/puppetlabs/puppetlabs-powershell.git
+    pwshlib: https://github.com/puppetlabs/ruby-pwsh.git
     registry: https://github.com/puppetlabs/puppetlabs-registry.git
     stdlib: https://github.com/puppetlabs/puppetlabs-stdlib.git
