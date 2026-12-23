@@ -1,7 +1,10 @@
 # frozen_string_literal: true
 
+require 'puppet_x/windows_firewall/powershell'
+
 Puppet::Type.type(:windowsfirewall).provide(:powershell) do
   confine operatingsystem: :windows
+  confine feature: :pwshlib
 
   commands powershell: if File.exist?("#{ENV.fetch('SYSTEMROOT', nil)}\\sysnative\\WindowsPowershell\\v1.0\\powershell.exe")
                          "#{ENV.fetch('SYSTEMROOT', nil)}\\sysnative\\WindowsPowershell\\v1.0\\powershell.exe"
@@ -67,12 +70,7 @@ Puppet::Type.type(:windowsfirewall).provide(:powershell) do
   end
 
   def self.instances
-    array_of_instances = []
-    %w[domain private public].each do |zone|
-      instance_properties = get_firewall_properties(zone)
-      array_of_instances << new(instance_properties)
-    end
-    array_of_instances
+    PuppetX::WindowsFirewall::Powershell.run_json(read_command).map { |profile| new(to_properties(profile)) }
   end
 
   def self.prefetch(resources)
@@ -82,22 +80,19 @@ Puppet::Type.type(:windowsfirewall).provide(:powershell) do
     end
   end
 
-  def self.get_firewall_properties(zone)
-    output = powershell(['Get-NetFirewallProfile', '-profile', "\"#{zone}\"", '|', 'out-string', '-width', '4096']).split("\n")
-    3.times { output.shift }
-    hash_of_properties = {}
-    output.each do |line|
-      key, val      = line.split(':')
-      property_name = method_map.key(key.strip)
-      next if property_name.nil?
+  # Reads all profiles in one call. -join turns enums into their names and
+  # lists into the comma-separated form the type uses.
+  def self.read_command
+    columns = ['Name', *method_map.values].map { |name| "@{n='#{name}';e={$_.#{name} -join ','}}" }
+    "ConvertTo-Json -Compress @(Get-NetFirewallProfile | Select-Object #{columns.join(', ')})"
+  end
 
-      hash_of_properties[property_name.intern] = val.strip.chomp
-    end
-    hash_of_properties[:name]     = zone
-    hash_of_properties[:ensure]   = (hash_of_properties[:ensure] == 'True') ? :present : :absent
-    hash_of_properties[:provider] = :powershell
-    Puppet.debug "Windowsfirewall found this hash of properties on the system: #{hash_of_properties}"
-    hash_of_properties
+  def self.to_properties(profile)
+    properties = method_map.to_h { |property, name| [property.to_sym, profile[name]] }
+    properties[:name] = profile['Name'].downcase
+    properties[:ensure] = (properties[:ensure] == 'True') ? :present : :absent
+    Puppet.debug "Windowsfirewall found this hash of properties on the system: #{properties}"
+    properties
   end
 
   def method_map
